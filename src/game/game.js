@@ -9,6 +9,8 @@ import { wireAudio, updateAudio } from './game_audio.js';
 import { ROUTE, ZONE_NAME, objectiveAt, objectiveToward } from '../world/plan.js';
 import { Rounds } from './rounds.js';
 import { Board } from './board.js';
+import { Shop, EARN } from './shop.js';
+import { createShopStation } from '../world/shop_station.js';
 
 const QUALITY = {
   // 低档不下雨、不画海面和地面倒影：开发时后台标签页默认用它
@@ -85,6 +87,12 @@ export class Game {
       camera, pipeline, scene, fxScene, mats, input, audio, hud,
       player: this.player, phys: level.phys, fx: this.fx, enemies: this.enemyGroups,
     });
+    // 补给站：钱和目录在 shop，枪的规格和强化等级在 rifle 上（换枪、升级都写到那里）
+    // 地图里的实体终端放在出生点左后方，走近才让按 F
+    this.station = createShopStation({ scene, mats, phys: level.phys });
+    this.shop = new Shop(this);
+    hud.bindShop?.(this.shop);
+    hud.setCredits?.(this.shop.credits);
     level.lighting.addFogLights(this.drones.lights, 0.55);
     this.fx.setRainLights(level.lighting.fogLights.map((f) => f.light));
     this.wire();
@@ -162,6 +170,8 @@ export class Game {
     this.run.kill(headshot);
     this.score += points;
     this.hud.setScore(this.score);
+    this.shop.earn((EARN[kind] ?? EARN.target) + (headshot ? EARN.headshot : 0));
+    this.hud.setCredits(this.shop.credits);
     this.hud.kill?.({ kind, headshot, points, bonus, dist: info.dist, time: this.time });
     this.audio.play(headshot ? 'killHeadshot' : 'killConfirm', { volume: 0.8 });
   }
@@ -209,6 +219,11 @@ export class Game {
     };
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') { e.preventDefault(); hud.toggleFps(); }
+      // 补给站里指针已经放开，F 和 Esc 都用来回战场（菜单里的按钮也走 request('resume')）
+      else if (this.state === 'shop' && (e.code === 'KeyF' || e.code === 'Escape')) {
+        e.preventDefault();
+        this.request('resume');
+      }
     });
   }
 
@@ -224,7 +239,8 @@ export class Game {
   enter() {
     const what = this.want;
     this.want = null;
-    if (what === 'start' || this.state !== 'paused') this.newRun();
+    // 暂停和补给站都是「接着打」，不重开一局；菜单、阵亡、切玩法才开新局
+    if (what === 'start' || (this.state !== 'paused' && this.state !== 'shop')) this.newRun();
     this.state = 'playing';
     this.hud.showMenu({ mode: 'hidden' });
     this.audio.resume();
@@ -243,6 +259,8 @@ export class Game {
     this.targets?.setActive(range);
     this.run.reset(this.time);
     this.rounds.reset(this.time);
+    this.shop.reset();
+    this.hud.bindShop?.(this.shop);
     this.leadRound = 1;
     this.cheated = false;
     if (!range) this.board.begin();
@@ -266,11 +284,28 @@ export class Game {
     this.weapons.reset();
     this.weapons.setVisible(true);
     this.hud.setScore(0);
+    this.hud.setCredits(this.shop.credits);
     this.hud.setObjective('', 0);
     this.hud.resetRun?.();
     this.hud.setMode?.(this.mode);
     // 实战的第一句提示是第一个目标（objectives 里出）
     if (range) this.hud.notice('练习场：只有靶子，弹药不限', 2800);
+  }
+
+  // 走近地图里的补给站按 F 才开：先改状态再放开指针，onLockChange 就不会把解锁当成按 Esc 暂停。
+  // 商店里 sim = 0，世界和轮次计时都停住，和暂停菜单一样
+  openShop() {
+    if (this.state !== 'playing' || !this.player.alive || this.weapons.throwing) return false;
+    if (!this.station.inRange(this.player.position)) {
+      this.hud.notice('走到补给站旁才能购买', 1800);
+      return false;
+    }
+    this.state = 'shop';
+    this.hud.showMenu({ mode: 'shop' });
+    this.hud.setCredits(this.shop.credits);
+    this.audio.setWorldPaused(true);
+    this.input.unlock();
+    return true;
   }
 
   pause() {
@@ -338,6 +373,8 @@ export class Game {
       this.cleared++;
       this.score += 250 * this.wave;
       hud.setScore(this.score);
+      this.shop.earn(EARN.zone + EARN.zonePerWave * this.wave);
+      hud.setCredits(this.shop.credits);
       audio.play('waveClear', { volume: 0.8 });
       if (this.routeI % ROUTE.length === 0) this.roundDone();
       else hud.notice('区域已肃清', 2400, 'wave');
@@ -394,6 +431,8 @@ export class Game {
       drones.update(sim, player);
       this.soldiers.update(sim, player);
       this.targets?.update(sim, player);
+      // 走近补给站按 F；正在扔烟雾弹时不打断动作
+      if (playing && player.alive && input.pressed('KeyF')) this.openShop();
       // 烟雾弹：左手腾不出来时（换弹、切枪途中）把这次按键留 1 秒，腾出来就扔
       if (playing && player.alive && input.pressed('KeyG')) this.smokeWant = 1;
       if (this.smokeWant > 0) {
@@ -407,9 +446,11 @@ export class Game {
       // 和暂停菜单同一份数据（stats()）：命中只算步枪，刀砍中靶子不算
       else if (playing) hud.setRange?.({ shots: this.run.shots, hits: Math.min(this.run.hits, this.run.shots), kills: this.kills, headshots: this.run.headshots });
     }
-    fx.update(this.state === 'paused' ? 0 : dt, camera);
+    const worldDt = this.state === 'paused' || this.state === 'shop' ? 0 : dt;
+    fx.update(worldDt, camera);
     this.level.lighting.update(dt);
-    this.level.update(this.state === 'paused' ? 0 : dt);
+    this.level.update(worldDt);
+    this.station.update(worldDt);
     this.sky.update(dt);
 
     if (dying && this.time - this.deadAt > 1.6) {
@@ -422,6 +463,7 @@ export class Game {
 
     // HUD 和画面反馈
     const hp = player.health;
+    hud.setPrompt?.(playing && player.alive && this.station.inRange(player.position) ? '打开补给站' : '');
     hud.setHealth(Math.round(hp));
     hud.setCompass((((-player.yaw * 180) / Math.PI) % 360 + 360) % 360);
     hud.updateArcs?.(player.position.x, player.position.z, player.yaw);

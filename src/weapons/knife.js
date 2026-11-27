@@ -218,6 +218,7 @@ export class Knife {
 
   strike() {
     const { env } = this, { vm, fx, audio } = env, m = this.move;
+    env.beginShot?.(); // 刀的一次挥砍也算「一发」，别沿用上一次开枪的命中标记
     vm.aim(_o, _d);
     let best = null;
     for (const yaw of FAN) {

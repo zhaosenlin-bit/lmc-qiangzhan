@@ -167,6 +167,21 @@ export class LaserDot {
     this.mesh.visible = true;
   }
 
+  // 方案 B：换枪后出光口换成新枪自己的 laser 锚点，按新位置重新归零（每把枪的枪管长度、挂点都不同）
+  rebind(model, hip) {
+    this.model = model;
+    this.emit = model.anchors.laser || null;
+    if (!this.emit) {
+      this.emit = new THREE.Object3D();
+      this.emit.name = 'rifle.laserFallback';
+      const mz = model.anchors.muzzle.position.z;
+      this.emit.position.set(0, FALLBACK_UP, mz + FALLBACK_BACK);
+      model.root.add(this.emit);
+    }
+    this.zero(hip);
+    this.hide();
+  }
+
   hide() {
     this.mesh.visible = false;
     this.uniforms.uOpacity.value = 0;

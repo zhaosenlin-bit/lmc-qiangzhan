@@ -9,6 +9,7 @@ import { KillFeedback } from './hud_kill.js';
 import { Abilities, RangeStats, CompassMarks, pct } from './hud_status.js';
 import { bindUiSounds } from './hud_sound.js';
 import { BoardView, RoundClock, lap } from './hud_board.js';
+import { ShopView } from './hud_shop.js';
 
 const LOW_HEALTH = 30;
 const LOW_AMMO_RATIO = 0.2;
@@ -71,6 +72,7 @@ export class Hud {
 
     for (const which of ['button', 'again', 'alt']) this.el[which].addEventListener('click', (e) => this.onButton(e, which));
     this.board = new BoardView(this);
+    this.shopView = new ShopView(this);
     this.roundClock = new RoundClock(this.el);
     bindUiSounds(this, KEY_GUARD_MS); // 发 'uiHover'、'uiClick'，游戏接到音效上
 
@@ -163,6 +165,23 @@ export class Hud {
     if (score === this.v.score) return;
     this.v.score = score;
     this.el.score.textContent = this.number.format(score);
+  }
+
+  // 补给点：右上角读数 + 补给站面板顶部，两边都写
+  setCredits(credits) {
+    const value = Math.max(0, Math.round(Number(credits) || 0));
+    if (value === this.v.credits) return;
+    this.v.credits = value;
+    this.el.creditVal.textContent = this.number.format(value);
+    this.shopView.setCredits(value);
+  }
+
+  // 走近补给站时屏幕下方的交互提示；菜单打开时 .hud[data-menu] 会连它一起收起
+  setPrompt(text) {
+    if (text === this.v.prompt) return;
+    this.v.prompt = text;
+    this.el.prompt.hidden = !text;
+    if (text) this.el.promptText.textContent = text;
   }
 
   // 玩法：练习场把右上角的得分换成命中统计，并隐藏目标区域
@@ -375,6 +394,7 @@ export class Hud {
     }
 
     if (menu?.parts.includes('stats')) this.fillStats(stats);
+    if (menu?.parts.includes('shop')) this.shopView.render();
   }
 
   // 本局战绩（game.stats()）：{ mode, wave, zones, kills, score, shots, hits, headshots, time, death }，
@@ -429,6 +449,11 @@ export class Hud {
   // 排行榜：board 是 game/board.js 的客户端。要先 bindSettings（名字存在设置里）
   bindBoard(board) {
     if (this.settings) this.board.bind(board, this.settings);
+  }
+
+  // 补给站：shop 是 game/shop.js，买东西时面板自己重画
+  bindShop(shop) {
+    this.shopView.bind(shop);
   }
 
   on(event, cb) {

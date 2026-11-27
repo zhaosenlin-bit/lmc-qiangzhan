@@ -6,7 +6,7 @@ const CONTROLS = [
   ['W A S D', '移动'], ['Shift', '切换冲刺'], ['C', '切换下蹲 / 滑铲'], ['Ctrl', '按住下蹲 / 滑铲'], ['空格', '跳'],
   ['Q E', '左右探头'], ['V / 侧键', '喷气'], ['F11', '全屏'], ['F3', '帧率'], ['Esc', '暂停'],
   ['左键', '开火 / 挥砍'], ['右键', '瞄准 / 重击'], ['R', '换弹'], ['B', '射击模式'],
-  ['1', '主武器'], ['3', '近战'], ['滚轮', '切换武器'], ['G', '烟雾弹'], ['~', '检视'],
+  ['1', '主武器'], ['3', '近战'], ['滚轮', '切换武器'], ['G', '烟雾弹'], ['~', '检视'], ['F', '补给站（靠近）'],
 ];
 
 // 两种玩法在暂停菜单里互相切换时按钮上的字
@@ -33,8 +33,10 @@ export const MENUS = {
   paused: { title: '暂停', parts: ['stats', 'settings', 'again', 'alt', 'rank'], button: '继续', event: 'resume', again: '重新开始', alt: 'other', focus: true },
   // 阵亡时不聚焦按钮：玩家多半还在乱按，免得一个空格就重开
   dead: { title: '阵亡', parts: ['stats', 'board', 'alt'], button: '重新开始', event: 'restart', alt: 'range' },
+  // 补给站：走近地图里的终端后按 F 打开。event 用 resume，拿到指针锁后接着打，不重开一局
+  shop: { title: '补给站', parts: ['shop'], button: '返回战场', event: 'resume', focus: true },
 };
-export const MENU_PARTS = ['keys', 'stats', 'settings', 'board', 'load', 'again', 'alt', 'rank'];
+export const MENU_PARTS = ['keys', 'stats', 'settings', 'shop', 'board', 'load', 'again', 'alt', 'rank'];
 
 // 实战里第一个目标出现以后，暂停里的「重新开始」和切玩法会丢掉本局：第一次点只把按钮换成这句话
 export const CONFIRM = { again: '放弃本局，重新开始', range: '放弃本局，去练习场' };
@@ -88,8 +90,10 @@ export const TEMPLATE = `
   </div>
 </div>
 <div class="hud-notice" data-ref="notice" role="status" aria-live="polite"></div>
+<div class="hud-prompt" data-ref="prompt" hidden><kbd>F</kbd><span data-ref="promptText">打开补给站</span></div>
 <div class="hud-tr">
   <div class="hud-score"><span data-ref="score">0</span><small>分</small></div>
+  <div class="hud-credits" data-ref="credits"><b data-ref="creditVal">0</b><small>补给点</small><span class="hud-credits-key">F</span></div>
   <div class="hud-round" data-ref="round"><span data-ref="roundN"></span><b data-ref="roundT"></b><i data-ref="roundP"></i></div>
   <dl class="hud-range" data-ref="range">
     <div><dt>命中率</dt><dd data-ref="rangeAcc">—</dd></div>
@@ -139,6 +143,7 @@ export const TEMPLATE = `
         ${STATS.waves.map((name) => `<div><dt>${name}</dt><dd>0</dd></div>`).join('')}
       </dl>
       <div class="hud-settings" data-ref="settings"></div>
+      <section class="hud-shop" data-ref="shop" aria-label="补给站" hidden></section>
       <section class="hud-board" data-ref="board" aria-label="排行榜" hidden></section>
     </div>
     <div class="hud-actions">

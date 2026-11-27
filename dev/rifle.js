@@ -50,6 +50,13 @@ startHarness(async ({ scene, gear, view, camera, renderer, sky }) => {
   const rest = {};
   for (const [name, p] of Object.entries(rifle.parts)) rest[name] = p.position.clone();
   window.__rifle = rifle;
+  // 方案 B：预览页也能切到另外三套独立枪模。切换后活动件基准和手臂握点都要重绑
+  window.__gun = (id) => {
+    rifle.setLook(id);
+    for (const [name, p] of Object.entries(rifle.parts)) rest[name] = p.position.clone();
+    if (rig) rig.rebind();
+    return rifle.lookId;
+  };
   window.__pose = ({ mag = 0, bolt = 0, handle = 0, trigger = 0, selector = 0 } = {}) => {
     const { parts } = rifle;
     parts.mag.position.y = rest.mag.y - mag;
@@ -64,7 +71,10 @@ startHarness(async ({ scene, gear, view, camera, renderer, sky }) => {
     camera.position.set(x, y, z);
     camera.lookAt(tx, ty, tz);
   };
-  window.__ads = (fov = VM_FOV) => window.__eye(SIGHT.pos[0], SIGHT.pos[1], SIGHT.pos[2] + EYE_RELIEF, fov);
+  window.__ads = (fov = VM_FOV) => {
+    const s = rifle.sight.pos, eye = rifle.sight.eyeRelief ?? EYE_RELIEF;
+    return window.__eye(s[0], s[1], s[2] + eye, fov);
+  };
 
   // 单独的部件：同样的材质另建一份，只在 __only 时显示
   const extras = { decal: gear.decal(makeMarkings()), ledR: gear.glow(0xff3a22, 3), ...lensMaterials(gear) };

@@ -6,6 +6,7 @@
 |---|---|---|---|---|---|
 | `anim/mesh2motion/` | 19 个人形动作 GLB，合计 1.21 MB：持枪待机、走、跑、开火、换弹，左右侧移、后退、蹲姿待机、蹲走、谨慎行走、受伤待机，受击三种，死亡四种 | GitHub 仓库 Mesh2Motion/mesh2motion-app，提交 `5d6918ef67203e68c661b3e32e8e8f227bfd953e`，目录 `static/assets/human/animations/` | CC0（该提交的 README「Licenses」一节：模型、骨架、动作都是 CC0） | 不需要 | 2026-11-12 |
 | `tex/polyhaven/<材质>/` | 5 套 1k PBR 贴图，每套 `diff`、`nor_gl`、`arm` 三张 JPG，合计 9.78 MB：`asphalt_04`、`concrete_floor_damaged_01`、`concrete_wall_008`、`container_side`、`corrugated_iron_02` | Poly Haven，文件地址取自 `https://api.polyhaven.com/files/<材质>` | CC0（许可页 `https://polyhaven.com/license`） | 不需要 | 2026-11-12 |
+| `models/hot-cocoa-stand.glb` | 热可可摊补给站模型，239 KB：顶点色低模、卷帘窗、可可壶与棉花糖罐、3 秒蒸汽循环动画 | 用户 2026-11-21 从本机桌面提供，原文件名 `hot-cocoa-stand-884f36.glb`（THREE.GLTFExporter r185 导出） | **许可未标注**，用户自备素材，仅用于本项目本地开发；若要公开发布需先确认授权 | 不适用 | 2026-11-21 |
 
 ## 状态
 
@@ -16,6 +17,7 @@
   - `concrete_floor_damaged_01`：所有混凝土材质朝上的面（仓库地面、月台面、楼梯踏面），3 米一张，同一张图换位置和朝向采两次混在一起。
   - `container_side`：只取细节。照片自带的波纹和箱体几何的波纹间距对不上，所以减掉波纹，把剩下的划痕、蹭脏、凹坑叠在所有涂装金属上（集装箱、仓库外墙板、卷帘门、车），3.1 米一张；漆色、锈迹、喷字不变。
   - `corrugated_iron_02`：没有用上，也不加载。场景里的波纹板都是带真实起伏的几何体（间距 0.075 到 0.276 米，按板宽取整），照片里的细波纹从材质这一层对不上；也没有适合直接贴它的平面。
+- 热可可摊模型已接进游戏（2026-11-21）：`src/world/shop_station.js` 用 `GLTFLoader` 异步加载，缩到 0.6 倍（约 2.4 × 3.59 × 2.4 米），播放自带的 3 秒蒸汽动画；读不到文件时退回程序化机柜。构建时从 `public/` 原样复制到 `dist/`。
 - 动作还没有接进游戏。动作只在程序化动作显得僵硬时才换上，需要先把敌人骨架对到这套动作的骨骼上；这次没有下载它的骨架和基础模型（`skeleton.glb`、`model.glb`），要用时另行确认。
 
 ## 使用约定

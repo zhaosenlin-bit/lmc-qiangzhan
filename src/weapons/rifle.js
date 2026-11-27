@@ -12,13 +12,13 @@ import { LaserDot } from './rifle_act_laser.js';
 import { INSPECT_T, INSPECT_CUES } from './rifle_act_inspect.js';
 import { dropMag, magShape } from './rifle_magdrop.js';
 import { impactSound } from '../audio/table.js';
+import { DEFAULT_GUN, GUN_BY_ID } from './gun_specs.js';
+import { ANIM_BY_ID } from './gun_anims.js';
 
 export { RIFLE_TUNE, RIFLE_POSES } from './rifle_anim.js';
 
-const RPM = 720, MAG = 30, RESERVE = 150, DAMAGE = 26, RANGE = 320;
-// 打武装人员单列一个数：100 血，躯干 3 发、四肢（×0.7）4 发、爆头（×4）1 发，倍率在 soldiers.js 的 hit。
-// 靶子和无人机仍按 DAMAGE 结算：练习场的发数和靶子挨打的晃动幅度不跟着变
-const DAMAGE_SOLDIER = 36;
+// 每把枪的数值在 gun_specs.js。武装人员是 100 血，躯干 1 倍、四肢 0.7 倍、爆头 4 倍（倍率在 soldiers.js 的 hit），
+// 所以 damageSoldier 单独给一份；靶子和无人机按 damage 结算，练习场的发数不跟着换枪变。
 // 换弹的音效节点（秒）：抽匣（空仓时是旧弹匣脱落，同一刻生成掉在地上的弹匣）、入匣（子弹这一刻算进去）、空仓时放枪机。
 // 动作表在 rifle_reload.js，按它的关键帧对齐：左手离开护木（reloadGrab）、按卡笋（magRelease）、
 // 画面外换匣 / 去取新匣（reloadGrab）、匣口碰到井口（magSeat）、左手回到护木（reloadSettle）
@@ -43,17 +43,21 @@ const CATCH_UP = 3;
 // 格点值在 ±SIDE_AMP 内、按 1/4 次方往两头推：插值以后均方根约 0.5，和原来的 0.7·sin(0.9n) 一样，只是不再规律地左右摆
 const SIDE_STEP = 2, SIDE_KEYS = 16, SIDE_AMP = 0.7;
 
-const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3(), _e = new THREE.Vector3();
+const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _base = new THREE.Vector3(), _m = new THREE.Vector3(), _e = new THREE.Vector3();
 const _r = new THREE.Vector3(), _u = new THREE.Vector3(), _end = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 export class Rifle {
   constructor(env) {
     this.env = env;
     this.slot = 1;
-    this.name = 'KR-7';
-    this.auto = true;
+    // 枪的规格和本局强化：商店换枪就是换 spec，升级就是改 mods；武器栏和动画整套复用
+    this.spec = DEFAULT_GUN;
+    this.anim = ANIM_BY_ID[DEFAULT_GUN.id];
+    this.mods = { mag: 0, damage: 0 };
+    this.name = DEFAULT_GUN.name;
+    this.auto = DEFAULT_GUN.auto;
     this.holder = new THREE.Group();
-    this.model = buildRifle(env.gear);
+    this.model = buildRifle(env.gear, env.mats);
     this.holder.add(this.model.root);
     // 右手握把、左手护木；两只手都挂在枪上，跟着枪一起动
     this.armR = buildArm(env.gear, 'R');
@@ -74,7 +78,7 @@ export class Rifle {
     // 空仓换弹的旧弹匣：外形交给世界里的掉落道具池，落地磕一下出声
     const mags = env.fx?.mags;
     if (mags) {
-      mags.setShape(magShape(this.model.parts.mag, [env.gear.polymer, env.gear.black]));
+      mags.setShape(magShape(this.model.parts.mag, this.model.magMaterials));
       mags.onBounce = (position, speed) => {
         env.phys.groundHeight(position.x, position.z, 0.05, position.y + 0.05, 0.1); // 落点的地面材质
         env.audio.play('magDrop', { position, surface: env.phys.groundSurface, volume: Math.min(1, 0.4 + speed * 0.12) });
@@ -89,10 +93,18 @@ export class Rifle {
   get mode() { return this.auto ? '全自动' : '单发'; }
   get reloadProgress() { return this.reloading ? clamp01(this.reloadT / this.reloadEnd) : 0; }
   get throwing() { return this.offhand.active; }
+  get magCap() { return this.spec.mag + this.mods.mag * 10; }
+  get reserveCap() { return this.spec.reserve + this.mods.mag * 30; }
+  get damageMult() { return 1 + this.mods.damage * 0.12; }
 
   reset() {
-    this.mag = MAG;
-    this.reserve = RESERVE;
+    this.spec = DEFAULT_GUN;
+    this.anim = ANIM_BY_ID[DEFAULT_GUN.id];
+    this.mods = { mag: 0, damage: 0 };
+    this.name = this.spec.name;
+    this.auto = this.spec.auto;
+    this.mag = this.magCap;
+    this.reserve = this.reserveCap;
     this.ads = 0;
     this.sprintT = 0;
     this.down.set(0);
@@ -107,6 +119,7 @@ export class Rifle {
     this.moveSpread = 0;
     this.boltT = 0;
     this.boltDrop = 0;
+    this.pumpT = 0;
     this.locked = false;
     this.reloading = false;
     this.reloadT = 0;
@@ -132,16 +145,70 @@ export class Rifle {
     this.carry.clear();
     this.offhand.stop();
     this.laser.hide();
+    this.applyLook(DEFAULT_GUN.id);
   }
 
-  resupply() { this.reserve = RESERVE; }
+  resupply() { this.reserve = this.reserveCap; }
+
+  // 换枪外观：四套独立模型整组替换（root 下的子树、锚点、瞄具参数全换），
+  // 再把所有缓存了旧锚点/部件的消费方重新绑定：两只手的握点、镭射归零、掉在地上的弹匣外形、视图层。
+  applyLook(id) {
+    if (!this.model.setLook(id)) return;
+    this.rig.rebind();
+    this.laser.rebind(this.model, RIFLE_POSES.hip);
+    this.env.vm.prepare(this.holder);
+    const mags = this.env.fx?.mags;
+    if (mags) mags.setShape(magShape(this.model.parts.mag, this.model.magMaterials));
+  }
+
+  // 商店换枪：数值换成新枪，外观走 applyLook 换成另一套独立模型；强化（mods）跟着新枪一起生效
+  setSpec(id) {
+    const spec = GUN_BY_ID[id];
+    if (!spec) return false;
+    this.spec = spec;
+    this.anim = ANIM_BY_ID[id] || ANIM_BY_ID.kr7;
+    this.name = spec.name;
+    this.auto = spec.auto;
+    this.pumpT = 0;
+    this.reloading = false;
+    this.locked = false;
+    this.magGone = false;
+    this.dropPending = false;
+    this.ads = 0;
+    this.bloom = 0;
+    this.mag = this.magCap;
+    this.reserve = this.reserveCap;
+    this.clearBuf();
+    this.modeDirty = true;
+    this.applyLook(id);
+    return true;
+  }
+
+  // 本局强化：扩容弹匣顺手把弹药补满，伤害强化只改倍率
+  upgrade(kind) {
+    if (!(kind in this.mods) || this.mods[kind] >= 2) return false;
+    this.mods[kind]++;
+    if (kind === 'mag') { this.mag = this.magCap; this.reserve = this.reserveCap; }
+    return true;
+  }
+
+  // 补给箱：弹匣和备弹都补满，收掉进行到一半的换弹
+  refill() {
+    this.reloading = false;
+    this.locked = false;
+    this.magGone = false;
+    this.dropPending = false;
+    this.clearBuf();
+    this.mag = this.magCap;
+    this.reserve = this.reserveCap;
+  }
 
   // 上一帧这把枪有没有被更新过，也就是还在不在画面里（weapons.js 每帧只更新当前那把）
   live() { return this.env.vm?.time === this.seenAt + this.seenDt; }
 
   // instant：喷气途中切过来，不播举枪动作，立刻能用
   equip({ instant = false } = {}) {
-    const live = this.live(), d = this.down;
+    const live = this.live(), d = this.down, s = this.anim.draw;
     this.holder.visible = true;
     this.quick = instant;
     this.freeDip = 0;
@@ -160,18 +227,18 @@ export class Rifle {
       // 枪从略低处弹到位（先快后慢），不是凭空出现；本来就在画面里（收到一半）就从当前位置接着举
       if (!live) {
         d.set(SNAP_DIP);
-        d.v = (-2 * SNAP_DIP) / SNAP_T;
+        d.v = (-2 * SNAP_DIP) / (SNAP_T * s);
         this.raiseW.x = 0;
       }
-      d.to(0, SNAP_T * (0.6 + 0.4 * clamp01(d.x / SNAP_DIP)));
+      d.to(0, SNAP_T * s * (0.6 + 0.4 * clamp01(d.x / SNAP_DIP)));
       return;
     }
-    if (live) d.to(0, DRAW_T * Math.max(0.3, clamp01(d.x)));
+    if (live) d.to(0, DRAW_T * s * Math.max(0.3, clamp01(d.x)));
     else {
       // 从收到底的位置起步，先快后慢
       d.set(1);
-      d.v = -2 / DRAW_T;
-      d.to(0, DRAW_T);
+      d.v = -2 / (DRAW_T * s);
+      d.to(0, DRAW_T * s);
       this.raiseW.x = 1;
     }
     const now = this.env.vm?.time ?? 0, quick = now - this.drawnAt < DRAW_GAP;
@@ -187,7 +254,7 @@ export class Rifle {
     this.freeDip = 0;
     this.clearBuf();
     const d = this.down, left = clamp01(1 - d.x);
-    const T = HOLSTER_T * (HOLSTER_MIN + (1 - HOLSTER_MIN) * left);
+    const T = HOLSTER_T * this.anim.draw * (HOLSTER_MIN + (1 - HOLSTER_MIN) * left);
     d.to(1, T, (2 * left) / T);
     return T;
   }
@@ -195,7 +262,7 @@ export class Rifle {
   // 收到一半又切回来：从当前位置和当前速度举回去，收得越深举得越久。举枪声由 weapons.js 的切枪声代替。
   // min：途中至少沉到这么深（摇枪）。这一下是补出来给人看的，不占用开火，见 freeDip
   cancelUnequip(min = 0) {
-    const d = this.down, T = RAISE_T * (0.45 + 0.55 * clamp01(Math.max(d.x, min)));
+    const d = this.down, T = RAISE_T * this.anim.draw * (0.45 + 0.55 * clamp01(Math.max(d.x, min)));
     this.freeDip = dipKick(d, min, T) ? min + 0.03 : 0;
     d.to(0, T);
   }
@@ -205,7 +272,7 @@ export class Rifle {
     if (this.offhand.active || this.down.target !== 0) return null;
     if (this.reloading) {
       // 弹匣还没抽出来就直接收掉换弹，rig 的 fade 把换弹姿态淡回去；抽出来以后就等换完
-      if (this.reloadT >= MAG_OUT[this.reloadEmpty ? 'empty' : 'tactical'] - RELOAD_CANCEL) return null;
+      if (this.reloadT >= MAG_OUT[this.reloadEmpty ? 'empty' : 'tactical'] * this.anim.reload - RELOAD_CANCEL) return null;
       this.reloading = false;
     }
     this.stopInspect();
@@ -220,65 +287,79 @@ export class Rifle {
   // 打断检视：这一刻的检视姿态交给 Carry 淡掉
   stopInspect() {
     if (this.inspectT < 0) return;
-    this.carry.grab(this.rig.inspect(this.inspectT));
+    this.carry.grab(this.rig.inspect(this.inspectT, this.anim));
     this.inspectT = -1;
   }
 
   startReload() {
-    if (this.reloading || this.mag >= MAG || this.reserve <= 0) return;
+    if (this.reloading || this.mag >= this.magCap || this.reserve <= 0) return;
     this.stopInspect();
     this.reloading = true;
     this.reloadT = 0;
     this.reloadEmpty = this.mag === 0 || this.locked;
-    const kind = this.reloadEmpty ? 'empty' : 'tactical';
-    this.reloadEnd = RELOAD_END[kind];
-    this.cues = CUES[kind];
+    const kind = this.reloadEmpty ? 'empty' : 'tactical', s = this.anim.reload;
+    this.reloadEnd = RELOAD_END[kind] * s;
+    // 拟音节点和动作表共用一条时间轴，整条一起缩放；骨架采样时会把真实秒数除回 s
+    this.cues = CUES[kind].map(([t, name]) => [t * s, name]);
   }
 
   fire() {
     const { env } = this, { vm, fx, audio, player } = env;
+    const spec = this.spec;
     this.stopInspect();
     this.mag--;
-    this.cooldown += 60 / RPM;
+    this.cooldown += 60 / spec.rpm;
     this.sinceShot = 0;
     const n = this.shots++;
+    // 霰弹一发结算多颗弹丸，命中率按「一发」算而不是按弹丸数算（weapons.js 的 shotHit）
+    env.beginShot?.();
 
-    vm.aim(_o, _d);
+    vm.aim(_o, _base);
     const spread = this.spreadRad();
-    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * spread;
     _r.set(1, 0, 0).applyQuaternion(env.camera.quaternion);
     _u.set(0, 1, 0).applyQuaternion(env.camera.quaternion);
-    _d.addScaledVector(_r, Math.cos(a) * r).addScaledVector(_u, Math.sin(a) * r).normalize();
-
-    const hit = env.hitscan(_o, _d, RANGE);
     vm.toWorld(this.model.anchors.muzzle, _m);
-    _end.copy(_o).addScaledVector(_d, hit ? hit.dist : 120);
-    fx.muzzleFlash(_m, _d, 1);
-    fx.tracer(_m, _end, {});
-    if (hit?.enemy) {
-      const r = env.strike(hit, hit.enemy.kind === 'soldier' ? DAMAGE_SOLDIER : DAMAGE, _d);
-      env.hud.hitmarker(r.killed);
-      audio.play(r.headshot ? 'headshot' : 'hitmarker', { volume: 0.5 });
-    } else if (hit) {
-      fx.impact(hit.point, hit.normal, hit.surface, { decal: true });
-      audio.play(impactSound(hit.surface), { position: hit.point, volume: 0.8 });
-      if (hit.surface === 'metal' && Math.random() < 0.3) audio.play('ricochet', { position: hit.point, volume: 0.5 });
+    fx.muzzleFlash(_m, _base, spec.pellets > 1 ? 1.35 : 1);
+    const perPellet = 1 / spec.pellets;
+    let killed = false, headshot = false, hitAny = false;
+    for (let i = 0; i < spec.pellets; i++) {
+      _d.copy(_base);
+      const a = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * spread;
+      _d.addScaledVector(_r, Math.cos(a) * rad).addScaledVector(_u, Math.sin(a) * rad).normalize();
+      const hit = env.hitscan(_o, _d, spec.range);
+      _end.copy(_o).addScaledVector(_d, hit ? hit.dist : spec.tracerEnd);
+      // 8 颗弹丸全画曳光会糊成一片：最多画 4 条，弹孔也只留前两颗
+      if (i < 4) fx.tracer(_m, _end, {});
+      if (hit?.enemy) {
+        const damage = (hit.enemy.kind === 'soldier' ? spec.damageSoldier : spec.damage) * this.damageMult * perPellet;
+        const res = env.strike(hit, damage, _d);
+        hitAny = true;
+        killed ||= res.killed;
+        headshot ||= res.headshot;
+      } else if (hit && i < 2) {
+        fx.impact(hit.point, hit.normal, hit.surface, { decal: true });
+        audio.play(impactSound(hit.surface), { position: hit.point, volume: 0.8 });
+        if (hit.surface === 'metal' && Math.random() < 0.3) audio.play('ricochet', { position: hit.point, volume: 0.5 });
+      }
+    }
+    if (hitAny) {
+      env.hud.hitmarker(killed);
+      audio.play(headshot ? 'headshot' : 'hitmarker', { volume: 0.5 });
     }
     vm.toWorld(this.model.anchors.eject, _e);
     _end.copy(player.velocity).addScaledVector(_r, 2.1 + Math.random() * 0.9).addScaledVector(_u, 1.3 + Math.random() * 0.8)
-      .addScaledVector(_d, -0.3 + Math.random() * 0.8);
+      .addScaledVector(_base, -0.3 + Math.random() * 0.8);
     fx.shell(_e, _end, _q.copy(env.camera.quaternion));
-    audio.play('rifleShot', { volume: 0.9, pitch: 0.97 + Math.random() * 0.06 });
+    audio.play('rifleShot', { volume: 0.9, pitch: spec.pitch * (0.97 + Math.random() * 0.06) });
 
-    // 后坐力：前几发直着往上跳，之后左右游走；开镜时整体收小。镜头的踢第 2 帧到顶、慢慢回（weapons.js 的 shotKick），
-    // 每发累计的枪口上跳（climb）不变；枪往后顶得一发比一发分明。开镜时枪口上跳只留两成：镜头已经在踢，
-    // 红点再跟着枪晃就压不住了
-    const k = 1 - 0.45 * this.ads, climb = n < 8 ? 1 : 0.55;
+    // 后坐力：前几发直着往上跳，之后左右游走；开镜时整体收小。每把枪的强弱由 spec.recoil 缩放
+    const k = 1 - 0.45 * this.ads, climb = n < 8 ? 1 : 0.55, recoil = spec.recoil;
     const side = this.sideDrift(n) + (Math.random() - 0.5) * 0.9;
-    env.fireKick(1.34 * k * climb, side * 0.42 * k, 0.0045 * k * climb);
-    vm.firePunch(1.75 * k, 0.125 * k, 0.75 * (1 - 0.8 * this.ads), side * 0.14 * k, (Math.random() - 0.5) * 0.9 * k);
-    this.bloom = Math.min(1, this.bloom + 0.16);
+    env.fireKick(1.34 * k * climb * recoil, side * 0.42 * k * recoil, 0.0045 * k * climb * recoil);
+    vm.firePunch(1.75 * k * recoil, 0.125 * k, 0.75 * (1 - 0.8 * this.ads), side * 0.14 * k * recoil, (Math.random() - 0.5) * 0.9 * k);
+    this.bloom = Math.min(1, this.bloom + spec.bloomGain);
     this.boltT = 1;
+    if (this.anim.pump) this.pumpT = 1;
     this.locked = this.mag === 0;
   }
 
@@ -297,9 +378,9 @@ export class Rifle {
 
   // 散布只看地面上的走动：跳起、落地、滑铲、喷气都按站定算，准心不因此扩散
   spreadRad() {
-    const move = this.moveSpread;
-    const hip = 0.0085 + move + this.bloom * 0.02;
-    const ads = 0.0009 + move * 0.25 + this.bloom * 0.004;
+    const s = this.spec, move = this.moveSpread;
+    const hip = s.hip + move + this.bloom * s.bloomHip;
+    const ads = s.ads + move * 0.25 + this.bloom * s.bloomAds;
     return hip + (ads - hip) * this.ads;
   }
 
@@ -355,7 +436,7 @@ export class Rifle {
     this.cooldown = Math.max(0, this.cooldown);
     const wantAds = ready && input.down('Mouse2') && !this.reloading && !player.sprinting;
     if (wantAds) this.stopInspect();
-    this.ads = damp(this.ads, wantAds ? 1 : 0, wantAds ? 15 : 12, dt);
+    this.ads = damp(this.ads, wantAds ? 1 : 0, wantAds ? this.anim.adsIn : this.anim.adsOut, dt);
     if (this.ads < 0.002 && !wantAds) this.ads = 0;
     follow(this.runK, 1 - smooth(this.ads), 30, dt);
     this.model.setAim?.(this.ads); // 模型按开镜程度藏掉会挡视线的后半截（枪托一带）
@@ -407,12 +488,13 @@ export class Rifle {
   }
 
   stepInspect(dt) {
-    const before = this.inspectT;
+    const before = this.inspectT, s = this.anim.inspect.t;
     this.inspectT += dt;
     for (const [t, name, volume] of INSPECT_CUES) {
-      if (before < t && this.inspectT >= t) this.env.audio.play(name, { volume });
+      const cue = t * s;
+      if (before < cue && this.inspectT >= cue) this.env.audio.play(name, { volume });
     }
-    if (this.inspectT >= INSPECT_T) this.inspectT = -1;
+    if (this.inspectT >= INSPECT_T * s) this.inspectT = -1;
   }
 
   stepReload(dt) {
@@ -429,7 +511,7 @@ export class Rifle {
       }
       if (name === 'magIn') {
         this.magGone = false;
-        const need = Math.min(MAG - this.mag, this.reserve);
+        const need = Math.min(this.magCap - this.mag, this.reserve);
         this.mag += need;
         this.reserve -= need;
         this.env.vm.punch(0, 0.05, 0.12, 0, 0.1);
@@ -457,10 +539,12 @@ export class Rifle {
       dropMag(env, this.model, this.rig.base.mag);
     }
     this.offhand.late(env.camera);
-    // 红点只在枪举到位时画：收枪一开始就关，枪放低的途中不会闪一下
+    // 红点只在枪举到位时画：收枪一开始就关，枪放低的途中不会闪一下。
+    // B-12 是机械照门（sight.reticle=false），开镜对正准星但不画红点
     const up = 1 - smooth(this.down.x / 0.12), tuck = clamp01(this.tuck.x);
-    const drawn = up * (1 - tuck);
-    this.reticle.update(env.vm, this.model.anchors.sight, this.model.sight, this.holder.visible ? drawn : 0);
+    const sight = this.model.sight;
+    const drawn = sight.reticle === false ? 0 : up * (1 - tuck);
+    this.reticle.update(env.vm, this.model.anchors.sight, sight, this.holder.visible ? drawn : 0);
     // 激光点：腰射才有，开镜淡掉；收枪、喷气、左手离枪时不画（换弹、检视、冲刺时枪口偏离归零线，激光模块自己会淡掉）
     const hip = 1 - smooth(this.ads * 1.6);
     const vis = env.vm?.root.visible ? hip * up * (1 - tuck) * (1 - this.offhand.off) : 0;

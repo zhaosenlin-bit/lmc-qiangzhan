@@ -23,6 +23,10 @@ export const INSPECT_KEYS = [
   [INSPECT_T, P0],
 ];
 
-export function inspectPose(t, out) {
-  return spline(INSPECT_KEYS, t, out);
+// 每把枪的检视只改时长和摆枪幅度：t 已经由调用方按本枪倍率换算回基础时间轴，
+// amp 是叠加在整条曲线上的幅度倍率（KR-7 为 1，等于原来那条曲线）。
+export function inspectPose(t, out, amp = 1) {
+  spline(INSPECT_KEYS, t, out);
+  if (amp !== 1) for (let i = 0; i < out.length; i++) out[i] *= amp;
+  return out;
 }

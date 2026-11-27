@@ -183,6 +183,7 @@
 /* 目标区域、得分和练习场统计和罗盘一样垫一层暗底：朝天看时灰色的小字压在亮云上也读得清 */
 .hud-objective,
 .hud-score,
+.hud-credits,
 .hud-round,
 .hud-range {
   padding: var(--space-1) var(--space-2);
@@ -222,6 +223,24 @@
 .hud[data-menu] > .hud-notice {
   opacity: 0;
 }
+
+/* 走近补给站：屏幕下方中央的交互提示，别挡准星 */
+.hud-prompt {
+  grid-area: 2 / 1 / 3 / -1;
+  place-self: end center;
+  margin-bottom: var(--space-8);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-size: var(--text-label);
+  color: var(--foreground);
+}
+
+.hud-prompt[hidden] { display: none; }
 
 /* 「前往仓库」「区域已肃清」：大一档，上下两道品牌色细线，入场时从宽字距收拢 */
 .hud > .hud-notice[data-variant="wave"] {
@@ -268,6 +287,31 @@
   font-size: var(--text-label);
   font-weight: var(--font-weight-regular);
   color: var(--muted-foreground);
+}
+
+/* 补给点：和对局信息一行的读数，数字走品牌色，后面挂开商店的键 */
+.hud-credits {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-label);
+  color: var(--muted-foreground);
+}
+
+.hud-credits b {
+  font-size: var(--text-title);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text);
+}
+
+.hud-credits-key {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  color: var(--foreground);
 }
 
 /* ---------- 中央：准星、命中标记、换弹环、受击方向 ---------- */
@@ -708,6 +752,160 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-6) var(--space-10);
+}
+
+/* ---------- 补给站（F） ---------- */
+
+.hud[data-menu="shop"] .hud-panel {
+  width: min(var(--w-shop), 100%);
+}
+
+/* 商品多，矮屏幕上让商品区自己滚，标题和返回按钮始终留在画面里 */
+.hud[data-menu="shop"] .hud-body {
+  max-height: calc(100vh - var(--hud-unit) * 15);
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+
+.hud-shop {
+  flex: 1 1 100%;
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.hud-shop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.hud-shop-wallet {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.hud-shop-wallet span {
+  font-size: var(--text-label);
+  letter-spacing: var(--tracking-wide);
+  color: var(--muted-foreground);
+}
+
+.hud-shop-wallet b {
+  font-size: var(--text-headline);
+  font-weight: var(--font-weight-semibold);
+  font-stretch: var(--font-stretch-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-text);
+}
+
+.hud-shop-status {
+  margin: 0;
+  font-size: var(--text-label);
+  text-align: right;
+  color: var(--muted-foreground);
+}
+
+.hud-shop-status[data-fail] { color: var(--warning); }
+
+.hud-shop-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hud-shop-group h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--tracking-wide);
+}
+
+.hud-shop-group h2 small {
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0;
+  color: var(--muted-foreground);
+}
+
+.hud-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--w-shop-card), 1fr));
+  gap: var(--space-2);
+}
+
+.hud-shop-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.hud-shop-card[data-equipped] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.hud-shop-card[data-poor] button { color: var(--muted-foreground); }
+
+.hud-shop-card-head b {
+  font-size: var(--text-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.hud-shop-desc,
+.hud-shop-stats {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  color: var(--muted-foreground);
+}
+
+.hud-shop-stats {
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.hud-shop-card button {
+  margin-top: 0;
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-label);
+  color: var(--brand-text);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) linear, border-color var(--duration-fast) linear;
+}
+
+.hud-shop-card button:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.hud-shop-card button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.hud-shop-card button:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
 }
 
 /* 面板只是焦点的落脚处（见 hud.js 的 showMenu），自己不画焦点环 */

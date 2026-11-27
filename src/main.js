@@ -87,7 +87,7 @@ async function boot() {
     game.setQuality('low');
     console.info('[dev] 省内存档：贴图和阴影减半、低画质、无雨无海面。看完整画面用 ?full 重开，或 __dbg.game.setQuality("high")');
   }
-  Object.assign(dbg, { mats, sky, level, input, audio, game, settings, lite, player: game.player });
+  Object.assign(dbg, { mats, sky, level, input, audio, game, settings, lite, player: game.player, shop: game.shop, station: game.station });
   let last = performance.now(), time = 0, fpsAt = 0;
   // 调试和自动化验收用：不需要指针锁定就能开局、摆机位、模拟按键
   dbg.play = (mode) => { input.fake = true; game.request('start', mode); };
@@ -98,6 +98,36 @@ async function boot() {
     game.player.pitch = THREE.MathUtils.degToRad(pitchDeg);
   };
   dbg.god = (on = true) => { game.player.invulnerable = on; };
+  // 补给站：先站到摊位正面 2 米处（对局里必须走近）。buy 不进商店也能验收换枪、买东西
+  dbg.openShop = () => {
+    const p = game.station.position, a = game.station.facing;
+    dbg.view(p.x + Math.sin(a) * 2, p.z + Math.cos(a) * 2, THREE.MathUtils.radToDeg(a), -4);
+    return game.openShop();
+  };
+  dbg.stationView = (dist = 3.6) => {
+    const p = game.station.position, a = game.station.facing;
+    dbg.view(p.x + Math.sin(a) * dist, p.z + Math.cos(a) * dist, THREE.MathUtils.radToDeg(a), -6);
+  };
+  dbg.earn = (n = 500) => { game.shop.earn(n); hud.setCredits(game.shop.credits); hud.shopView.render(); return game.shop.credits; };
+  dbg.buy = (id) => {
+    const r = game.shop.buy(id);
+    hud.setCredits(game.shop.credits);
+    hud.shopView.render();
+    return { ...r, credits: game.shop.credits, gun: game.shop.gunId, mag: game.weapons.rifle.mag };
+  };
+  // 方案 B 验收：不走商店直接换枪，返回这把枪自己的锚点、眼距、红点开关和网格数
+  dbg.gun = (id) => {
+    const r = game.weapons.rifle;
+    r.setSpec(id);
+    const a = r.model.anchors, p = (o) => o.position.toArray().map((v) => +v.toFixed(4));
+    let meshes = 0;
+    r.model.root.traverse((o) => { if (o.isMesh) meshes++; });
+    return {
+      id: r.model.lookId, name: r.name, muzzle: p(a.muzzle), sight: p(a.sight), laser: p(a.laser),
+      gripR: p(a.gripR), gripL: p(a.gripL), eject: p(a.eject),
+      eyeRelief: r.model.sight.eyeRelief, reticle: r.model.sight.reticle, meshes,
+    };
+  };
   // 冻结游戏时间，方便给动画逐帧截图：dbg.freeze(true) 后用 dbg.step(秒) 推进
   dbg.freeze = (on = true) => { game.frozen = on; };
   dbg.step = (t) => { for (let left = t; left > 1e-6; left -= 1 / 120) { game.update(Math.min(1 / 120, left), true); input.endFrame(); } };

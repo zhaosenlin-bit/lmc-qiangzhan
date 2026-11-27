@@ -7,6 +7,7 @@ import { RIFLE_POSE, MAG_POSES, MAG_GONE, MAG_DROP_T, HAND, FINGERS, spline, han
 import { RUN } from './rifle_act_run.js';
 import { inspectPose } from './rifle_act_inspect.js';
 import { EYE_RELIEF } from './rifle_optics.js';
+import { ANIM_BY_ID } from './gun_anims.js';
 
 // holder 相对相机的姿态 [x, y, z, 俯仰, 偏航, 滚转]（YXZ）；hip 以外都是叠在上面的偏移
 export const RIFLE_POSES = {
@@ -38,7 +39,7 @@ export const DRAW_T = 0.55, HOLSTER_T = 0.26, RAISE_T = 0.3, HOLSTER_MIN = 0.35,
 const SETTLE_AT = 0.07;
 const settle = (h) => (h > 0 ? (h / SETTLE_AT) * Math.exp(1 - h / SETTLE_AT) : 0);
 const SEMI = 1.2; // 快慢机 AUTO → SEMI 的转角
-const BOLT_TRAVEL = 0.07, BOLT_SLAM = 0.05; // 枪机后坐行程；放枪机时冲回去用的秒数
+// 枪机后坐行程、回位速度、放枪机时长和拉机柄联动倍数现在按枪给，见 gun_anims.js
 // 握护木时左腕往下压这么多（弧度）：前臂斜着往下出画面，腰射和换弹收尾时断口都离画面下沿远一点
 const WRIST_DROP = 0.35;
 
@@ -49,15 +50,31 @@ const _seg = { a: 'F', b: 'F', u: 0, via: null }, _fb = { a: 'foregrip', b: 'for
 
 export class RifleRig {
   constructor(model, armR, armL) {
-    const { anchors, parts, root } = model;
     this.model = model;
     this.armR = armR;
     this.armL = armL;
-    root.add(armR.root, armL.root);
     armR.setPose('pistolGrip');
     armL.setPose('foregrip');
-    anchors.gripR.rotation.set(...RIFLE_TUNE.gripR);
-    anchors.gripL.rotation.set(...RIFLE_TUNE.gripL);
+    this.fade = 0; // 换弹被打断时，残留的换弹姿态在几帧内收掉
+    // 最近一次换弹走到哪、是哪种：被打断时手和弹匣停在这一刻，再跟着 fade 收回原位
+    this.reloadT = 0;
+    this.kind = 'tactical';
+    this.poseL = 'foregrip';
+    this.poseR = 'pistolGrip';
+    this.bind();
+  }
+
+  // 把两只手、所有握点、活动件基准和开镜眼位绑到「当前」那套枪模上。
+  // 方案 B 换枪换的是整棵子树（连锚点对象都换了），所以每把枪都要按自己的锚点重算一遍这些缓存数值。
+  bind() {
+    const model = this.model, { anchors, parts, root } = model;
+    const armR = this.armR, armL = this.armL;
+    // 外层 root 身份不变，手臂只挂一次；换枪不会把手一起换掉
+    if (armR.root.parent !== root) root.add(armR.root);
+    if (armL.root.parent !== root) root.add(armL.root);
+    const tune = model.tune || RIFLE_TUNE;
+    anchors.gripR.rotation.set(...(tune.gripR || RIFLE_TUNE.gripR));
+    anchors.gripL.rotation.set(...(tune.gripL || RIFLE_TUNE.gripL));
     // 左手的几个落点：护木和挂机拨片相对枪，弹匣那个相对弹匣（弹匣动，手跟着动）
     const gR = gripTransform(makeGrip(), armR.root, armR.anchors.palm, anchors.gripR, root, gripTweak('pistolGrip', 'R'));
     this.grips = {
@@ -86,23 +103,27 @@ export class RifleRig {
     armL.forearm.quaternion.copy(this.wristF);
     this.base = {
       mag: parts.mag.position.clone(), bolt: parts.bolt.position.clone(), handle: parts.chargingHandle.position.clone(),
+      pump: parts.pump ? parts.pump.position.clone() : null,
       triggerX: parts.trigger.rotation.x, selectorX: parts.selector.rotation.x,
     };
     const s = anchors.sight.position;
-    this.adsPose = [-s.x, -s.y, -EYE_RELIEF - s.z, 0, 0, 0];
+    const eye = model.sight?.eyeRelief ?? EYE_RELIEF;
+    this.adsPose = [-s.x, -s.y, -eye - s.z, 0, 0, 0];
     this.pivot = s.clone();
-    this.fade = 0; // 换弹被打断时，残留的换弹姿态在几帧内收掉
-    // 最近一次换弹走到哪、是哪种：被打断时手和弹匣停在这一刻，再跟着 fade 收回原位
-    this.reloadT = 0;
-    this.kind = 'tactical';
-    this.poseL = 'foregrip';
-    this.poseR = 'pistolGrip';
+  }
+
+  // 商店换枪后调用：整组重绑，手臂回到默认握持，下一帧 pose/parts 接着摆当前动作
+  rebind() {
+    this.bind();
+    this.fade = 0;
   }
 
   // 整枪姿态。r 是 Rifle（读它的状态），player 给滑铲、探头、喷气和步子
   pose(r, player, dt) {
+    const anim = r.anim || ANIM_BY_ID.kr7;
     const a = r.ads * r.ads * (3 - 2 * r.ads), hip = 1 - a;
     mixPose(_pose, RIFLE_POSES.hip, this.adsPose, a);
+    if (anim.hip) addPose(_pose, anim.hip, hip);
     // 冲刺姿态随开镜退掉的程度：rifle.js 的 runK 是二阶跟随，从冲刺、滑铲（冲刺姿态还没退完）开镜那一帧枪不猛转
     const kr = r.runK ? Math.min(1, Math.max(0, r.runK.x)) : hip;
     const run = r.run, rw = run ? run.weight * kr : 0;
@@ -118,7 +139,7 @@ export class RifleRig {
     }
     const sag = r.offhand ? r.offhand.sag : 0;
     if (sag > 0) addPose(_pose, RIFLE_POSES.throwSag, sag);
-    if (r.inspectT >= 0) addPose(_pose, this.inspect(r.inspectT));
+    if (r.inspectT >= 0) addPose(_pose, this.inspect(r.inspectT, anim));
     r.carry?.add(_pose);
     // 掏枪收枪：h = 0 举着，1 收到底。取消、再收都只是改 h 的目标，姿态始终连续
     const h = r.down ? r.down.x : 0;
@@ -126,7 +147,9 @@ export class RifleRig {
     const up = r.raiseW ? r.raiseW.x : 0;
     if (up > 1e-3) addPose(_pose, RIFLE_POSES.settle, up * settle(h));
     if (r.reloading) {
-      spline(RIFLE_POSE[r.reloadEmpty ? 'empty' : 'tactical'], r.reloadT, _rl);
+      // 真实秒数换回基础动作表的时间轴，再按本枪幅度缩放；打断后 _rl 保留已缩放的值跟着 fade 收掉
+      spline(RIFLE_POSE[r.reloadEmpty ? 'empty' : 'tactical'], r.reloadT / anim.reload, _rl);
+      for (let i = 0; i < 6; i++) _rl[i] *= anim.tilt;
       this.fade = 1;
     } else {
       this.fade = Math.max(0, this.fade - dt * 6);
@@ -160,18 +183,28 @@ export class RifleRig {
   }
 
   // 检视姿态（单独拿出来，被打断时 rifle.js 要把这一刻的量交给 Carry）
-  inspect(t) { return inspectPose(t, _ins); }
+  inspect(t, anim = ANIM_BY_ID.kr7) {
+    return inspectPose(t / anim.inspect.t, _ins, anim.inspect.amp);
+  }
 
   // 活动件和左手
   parts(r, dt, pulling) {
-    const { parts } = this.model, b = this.base;
-    // 枪机：开火时一来一回；空仓挂住时停在后面；放枪机时猛地冲回去
-    r.boltT = Math.max(0, r.boltT - dt * 16);
-    r.boltDrop = Math.max(0, r.boltDrop - dt / BOLT_SLAM);
+    const { parts } = this.model, b = this.base, a = r.anim || ANIM_BY_ID.kr7;
+    // 枪机：开火时一来一回；空仓挂住时停在后面；放枪机时猛地冲回去。行程和节奏按枪给
+    r.boltT = Math.max(0, r.boltT - dt * a.bolt.speed);
+    r.boltDrop = Math.max(0, r.boltDrop - dt / a.bolt.slam);
     const open = r.locked ? 1 : Math.max(Math.sin(Math.min(1, r.boltT) * Math.PI), r.boltDrop * r.boltDrop);
-    parts.bolt.position.copy(b.bolt).z += BOLT_TRAVEL * open;
-    parts.chargingHandle.position.copy(b.handle);
+    parts.bolt.position.copy(b.bolt).z += a.bolt.travel * open;
+    // 拉机柄跟着枪机走：KR-7 是 0（原版不动），M8 每发都拉一大截、像手动上膛
+    parts.chargingHandle.position.copy(b.handle).z += a.bolt.travel * open * a.bolt.handle;
     parts.trigger.rotation.x = b.triggerX + (pulling ? -0.22 : 0);
+    // 泵动护木（只有 B-12 有）：开火后往后拉再推回，握在护木上的左手跟着走
+    this.pumpOffset = 0;
+    if (b.pump && a.pump) {
+      r.pumpT = Math.max(0, (r.pumpT || 0) - dt / a.pump.t);
+      this.pumpOffset = a.pump.travel * Math.sin(Math.PI * (1 - r.pumpT));
+      parts.pump.position.z = b.pump.z + this.pumpOffset;
+    }
     // 快慢机：selT 从 0 到 1，拨杆从另一档转到当前档
     r.selT = Math.min(1, r.selT + dt * 7);
     const to = r.auto ? 0 : SEMI, from = SEMI - to;
@@ -180,7 +213,7 @@ export class RifleRig {
     if (pr !== this.poseR) { this.poseR = pr; this.armR.setPose(pr); }
 
     // 换弹中 w = 1；被打断（收枪）后 w 跟着 fade 落到 0，弹匣和左手从打断那一刻的位置收回去，不瞬移
-    if (r.reloading) { this.reloadT = r.reloadT; this.kind = r.reloadEmpty ? 'empty' : 'tactical'; }
+    if (r.reloading) { this.reloadT = r.reloadT / a.reload; this.kind = r.reloadEmpty ? 'empty' : 'tactical'; }
     const w = r.reloading ? 1 : ease.smooth(this.fade);
     // 弹匣：换弹时沿表走，其余时间插在井里
     const mag = parts.mag;
@@ -202,6 +235,8 @@ export class RifleRig {
     const L = this.armL, g = this.grips;
     if (w <= 0) {
       setGrip(L.root, g.F);
+      // 护木泵动时左手跟着走，不然手会穿过护木
+      if (this.pumpOffset) L.root.position.z += this.pumpOffset;
       L.forearm.quaternion.copy(this.wristF);
       if (this.poseL !== 'foregrip') { this.poseL = 'foregrip'; L.setPose('foregrip'); }
       return;

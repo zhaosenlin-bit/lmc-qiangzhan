@@ -38,6 +38,7 @@ export class Weapons {
       ...o, vm: this.vm, gear: o.mats.gear(true), state: this.state,
       hitscan: (origin, dir, range) => this.hitscan(origin, dir, range),
       strike: (hit, damage, dir, opts) => this.strike(hit, damage, dir, opts),
+      beginShot: () => { this.shotHit = false; },
       kickView: (pitch, yaw, climb = 0) => {
         this.viewKick.kick(0, pitch);
         this.viewKick.kick(1, yaw);
@@ -64,7 +65,8 @@ export class Weapons {
     this.switchT = 0;
     this.lastMag = 0;
     this.onShot = null; // 开了一枪：敌人据此听到枪声
-    this.onHit = null;  // 子弹或刀打中敌人、靶子：{ kind, part, killed, headshot }，每次命中一次
+    this.onHit = null;  // 子弹或刀打中敌人、靶子：{ kind, part, killed, headshot }，每发一次
+    this.shotHit = false; // 霰弹一发多颗弹丸：命中率只按这一发算一次
   }
 
   get ads() { return this.current.ads; }
@@ -97,6 +99,15 @@ export class Weapons {
   }
 
   resupply() { this.rifle.resupply(); }
+
+  // 商店换枪 / 强化：数值在 rifle 上，这里顺手把 HUD 的武器名同步过去（商店里菜单还开着）
+  equipGun(id) {
+    if (!this.rifle.setSpec(id)) return false;
+    this.syncHud();
+    return true;
+  }
+
+  upgrade(kind) { return this.rifle.upgrade(kind); }
 
   // 切枪。约定各武器实现（都可缺省）：unequip() 返回从当前姿态收到底要多久；
   // cancelUnequip(min) 从收到一半的位置直接举回来，途中至少沉到 min（0..1，收到底是 1）；
@@ -175,7 +186,11 @@ export class Weapons {
     const e = hit.enemy;
     const r = e.group.hit(e.target, damage, hit.point, dir, e.part, opts);
     const killed = r === true || !!r?.killed, headshot = !!r?.headshot;
-    this.onHit?.({ kind: e.kind, part: e.part, killed, headshot });
+    // 一发里多颗弹丸打中同一个人时只记一次命中，不然命中率会超过 100%
+    if (!this.shotHit) {
+      this.shotHit = true;
+      this.onHit?.({ kind: e.kind, part: e.part, killed, headshot });
+    }
     return { killed, headshot };
   }
 

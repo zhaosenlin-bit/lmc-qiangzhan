@@ -25,7 +25,8 @@ export function makeKit(gear, origin = [0, 0, 0], extra = {}) {
     black: put(gear.black), brass: put(gear.brass), lens: put(gear.lens),
     group: new THREE.Group(),
   };
-  for (const [name, mat] of Object.entries(extra)) k[name] = put(mat);
+  // 额外材质可以直接给材质，也可以给 { mat, tile } 指定纹理幅面（贴花不传 tile，保留自己的 UV）
+  for (const [name, v] of Object.entries(extra)) k[name] = v.isMaterial ? put(v) : put(v.mat, v.tile);
   k.group.position.set(origin[0], origin[1], origin[2]);
   k.finish = (name) => {
     b.build(k.group, { cast: false });
